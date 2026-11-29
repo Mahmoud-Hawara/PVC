@@ -1,5 +1,6 @@
 """The login rules: log in, refresh tokens, log out."""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
@@ -21,19 +22,24 @@ class InvalidCredentials(Exception):
     """Wrong email/password, deactivated user, or a bad refresh token."""
 
 
-def _issue_tokens(db: Session, user: User, remember_me: bool) -> TokenResponse:
+def _issue_tokens(
+    db: Session, user: User, remember_me: bool, session_id: uuid.UUID
+) -> TokenResponse:
     settings = get_settings()
     days = settings.remember_me_days if remember_me else settings.refresh_token_days
     raw_refresh = new_refresh_token()
     db.add(
         RefreshToken(
             user_id=user.id,
+            session_id=session_id,
             token_hash=hash_refresh_token(raw_refresh),
             remember_me=remember_me,
             expires_at=datetime.now(UTC) + timedelta(days=days),
         )
     )
-    return TokenResponse(access_token=create_access_token(user.id), refresh_token=raw_refresh)
+    return TokenResponse(
+        access_token=create_access_token(user.id, session_id), refresh_token=raw_refresh
+    )
 
 
 def login(db: Session, email: str, password: str, remember_me: bool) -> TokenResponse:
@@ -44,7 +50,7 @@ def login(db: Session, email: str, password: str, remember_me: bool) -> TokenRes
         raise InvalidCredentials
 
     user.last_login_at = datetime.now(UTC)
-    tokens = _issue_tokens(db, user, remember_me)
+    tokens = _issue_tokens(db, user, remember_me, session_id=uuid.uuid4())  # a new session
     db.commit()
     return tokens
 
@@ -58,14 +64,10 @@ def refresh(db: Session, raw_refresh_token: str) -> TokenResponse:
         raise InvalidCredentials
 
     if token.used_at is not None:
-        # This token was already used once. Only a copy could be used again, so someone
-        # stole it: cancel ALL of this user's sessions (the thief's and the real user's).
-        db.execute(
-            update(RefreshToken)
-            .where(RefreshToken.user_id == token.user_id, RefreshToken.revoked_at.is_(None))
-            .values(revoked_at=now)
-        )
-        db.commit()
+        # This token was already swapped once, so it can't be used again.
+        # TODO (decided to handle later): reuse can mean the token was stolen. Then we should
+        # cancel ALL of this user's sessions, but only after adding a short grace window
+        # (~10 seconds) so two tabs refreshing at the same moment don't log the user out.
         raise InvalidCredentials
 
     user = db.get(User, token.user_id)
@@ -73,15 +75,20 @@ def refresh(db: Session, raw_refresh_token: str) -> TokenResponse:
         raise InvalidCredentials
 
     token.used_at = now  # rotation: each refresh token works only once
-    tokens = _issue_tokens(db, user, token.remember_me)
+    tokens = _issue_tokens(db, user, token.remember_me, session_id=token.session_id)
     db.commit()
     return tokens
 
 
 def logout(db: Session, raw_refresh_token: str) -> None:
+    """Close the whole session, so its access tokens stop working right away too."""
     token = db.scalar(
         select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(raw_refresh_token))
     )
-    if token is not None and token.revoked_at is None:
-        token.revoked_at = datetime.now(UTC)
+    if token is not None:
+        db.execute(
+            update(RefreshToken)
+            .where(RefreshToken.session_id == token.session_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC))
+        )
         db.commit()

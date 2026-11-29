@@ -85,19 +85,13 @@ def test_refresh_gives_a_new_pair(client, user):
     assert new["refresh_token"] != old["refresh_token"]
 
 
-def test_reusing_a_refresh_token_cancels_all_sessions(client, user):
-    stolen = login(client).json()["refresh_token"]
-    # The "hacker" uses the stolen token first and gets a new one.
-    hacker_token = client.post("/auth/refresh", json={"refresh_token": stolen}).json()[
-        "refresh_token"
-    ]
+def test_a_used_refresh_token_cannot_be_used_again(client, user):
+    first = login(client).json()["refresh_token"]
+    second = client.post("/auth/refresh", json={"refresh_token": first}).json()["refresh_token"]
 
-    # The real user's app then tries the same (already used) token.
-    reused = client.post("/auth/refresh", json={"refresh_token": stolen})
-    assert reused.status_code == 401
-
-    # The hacker's new token was cancelled too.
-    assert client.post("/auth/refresh", json={"refresh_token": hacker_token}).status_code == 401
+    assert client.post("/auth/refresh", json={"refresh_token": first}).status_code == 401
+    # The session itself is not cancelled (see the TODO in auth/service.py).
+    assert client.post("/auth/refresh", json={"refresh_token": second}).status_code == 200
 
 
 def test_logout_cancels_the_refresh_token(client, user):
@@ -106,3 +100,40 @@ def test_logout_cancels_the_refresh_token(client, user):
     assert client.post("/auth/logout", json={"refresh_token": refresh_token}).status_code == 204
     after = client.post("/auth/refresh", json={"refresh_token": refresh_token})
     assert after.status_code == 401
+
+
+def test_logout_stops_the_access_token_right_away(client, user):
+    tokens = login(client).json()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    assert client.get("/users/me", headers=headers).status_code == 200
+
+    client.post("/auth/logout", json={"refresh_token": tokens["refresh_token"]})
+
+    assert client.get("/users/me", headers=headers).status_code == 401
+
+
+def test_refresh_keeps_the_same_session(client, user):
+    first = login(client).json()
+    second = client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]}).json()
+    old_access = {"Authorization": f"Bearer {first['access_token']}"}
+    new_access = {"Authorization": f"Bearer {second['access_token']}"}
+    assert client.get("/users/me", headers=old_access).status_code == 200
+    assert client.get("/users/me", headers=new_access).status_code == 200
+
+    # Logging out with the newest refresh token closes the session for both access tokens.
+    client.post("/auth/logout", json={"refresh_token": second["refresh_token"]})
+
+    assert client.get("/users/me", headers=old_access).status_code == 401
+    assert client.get("/users/me", headers=new_access).status_code == 401
+
+
+def test_logout_on_one_device_keeps_the_other_logged_in(client, user):
+    laptop = login(client).json()
+    phone = login(client).json()
+
+    client.post("/auth/logout", json={"refresh_token": phone["refresh_token"]})
+
+    laptop_headers = {"Authorization": f"Bearer {laptop['access_token']}"}
+    phone_headers = {"Authorization": f"Bearer {phone['access_token']}"}
+    assert client.get("/users/me", headers=laptop_headers).status_code == 200
+    assert client.get("/users/me", headers=phone_headers).status_code == 401

@@ -54,6 +54,8 @@ app/
   core/
     config.py      # settings read from .env / environment variables
     database.py    # database connection and the Base class for tables
+  users/
+    models.py      # the users table as a Python class
 tests/             # automated tests
 ```
 

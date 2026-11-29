@@ -64,14 +64,10 @@ def refresh(db: Session, raw_refresh_token: str) -> TokenResponse:
         raise InvalidCredentials
 
     if token.used_at is not None:
-        # This token was already used once. Only a copy could be used again, so someone
-        # stole it: cancel ALL of this user's sessions (the thief's and the real user's).
-        db.execute(
-            update(RefreshToken)
-            .where(RefreshToken.user_id == token.user_id, RefreshToken.revoked_at.is_(None))
-            .values(revoked_at=now)
-        )
-        db.commit()
+        # This token was already swapped once, so it can't be used again.
+        # TODO (decided to handle later): reuse can mean the token was stolen. Then we should
+        # cancel ALL of this user's sessions, but only after adding a short grace window
+        # (~10 seconds) so two tabs refreshing at the same moment don't log the user out.
         raise InvalidCredentials
 
     user = db.get(User, token.user_id)

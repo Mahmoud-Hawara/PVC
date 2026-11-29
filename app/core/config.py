@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     environment: str = "local"  # local, test, staging, production
     database_url: str  # required, no default on purpose
 
+    # Login tokens
+    jwt_secret_key: str  # required: signs access tokens, keep it secret
+    access_token_minutes: int = 15
+    refresh_token_days: int = 1  # normal login
+    remember_me_days: int = 30  # login with "remember me"
+
 
 @lru_cache
 def get_settings() -> Settings:

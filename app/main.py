@@ -6,12 +6,14 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.auth.router import router as auth_router
 from app.core.config import get_settings
 from app.core.database import get_db
 
 settings = get_settings()
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
+app.include_router(auth_router)
 
 
 @app.get("/health", tags=["system"])

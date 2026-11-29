@@ -36,23 +36,24 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     return _password_hash.verify(password, password_hash)
 
 
-def create_access_token(user_id: uuid.UUID) -> str:
-    """A signed JWT that says "this is user X" until it expires."""
+def create_access_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
+    """A signed JWT that says "this is user X, in session S" until it expires."""
     settings = get_settings()
     now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
+        "sid": str(session_id),
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_minutes),
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=_JWT_ALGORITHM)
 
 
-def read_access_token(token: str) -> uuid.UUID | None:
-    """The user id inside a valid token, or None if it's fake, changed or expired."""
+def read_access_token(token: str) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """(user id, session id) inside a valid token, or None if it's fake, changed or expired."""
     try:
         payload = jwt.decode(token, get_settings().jwt_secret_key, algorithms=[_JWT_ALGORITHM])
-        return uuid.UUID(payload["sub"])
+        return uuid.UUID(payload["sub"]), uuid.UUID(payload["sid"])
     except (jwt.PyJWTError, KeyError, ValueError):
         return None
 

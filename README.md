@@ -26,7 +26,7 @@ CREATE DATABASE pvc_test OWNER pvc;  -- used only by the tests
 
 ```bash
 uv sync                  # installs everything listed in pyproject.toml
-cp .env.example .env     # then put the real password in .env
+cp .env.example .env     # then put the real password in .env (both lines)
 ```
 
 ### 4. Run
@@ -41,7 +41,7 @@ uv run uvicorn app.main:app --reload
 ### 5. Test and lint
 
 ```bash
-uv run pytest        # runs the tests against the pvc_test database
+uv run pytest        # runs the tests against TEST_DATABASE_URL (must end with _test)
 uv run ruff check .  # finds common mistakes
 uv run ruff format . # formats the code
 ```

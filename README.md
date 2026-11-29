@@ -29,6 +29,16 @@ uv sync                  # installs everything listed in pyproject.toml
 cp .env.example .env     # then put the real password in .env
 ```
 
+### 3b. Create the tables (by hand)
+
+Tables are created manually from the SQL files in `sql/`, in number order. Run each new file once on your `pvc` database:
+
+```bash
+psql postgresql://pvc:pvc@localhost:5432/pvc -f sql/001_create_users.sql
+```
+
+The tests rebuild `pvc_test` from these files automatically, so you only run them on `pvc`.
+
 ### 4. Run
 
 ```bash
@@ -54,6 +64,9 @@ app/
   core/
     config.py      # settings read from .env / environment variables
     database.py    # database connection and the Base class for tables
+  users/
+    models.py      # the users table as a Python class
+sql/               # SQL files that create the tables, run by hand
 tests/             # automated tests
 ```
 

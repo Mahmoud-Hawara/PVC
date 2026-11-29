@@ -1,4 +1,4 @@
-"""Auth endpoints: /auth/login, /auth/refresh, /auth/logout, /auth/me."""
+"""Auth endpoints: /auth/login, /auth/refresh, /auth/logout."""
 
 from typing import Annotated
 
@@ -6,10 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth import service
-from app.auth.dependencies import get_current_user
-from app.auth.schemas import LoginRequest, MeResponse, RefreshRequest, TokenResponse
+from app.auth.schemas import LoginRequest, RefreshRequest, TokenResponse
 from app.core.database import get_db
-from app.users.models import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -46,9 +44,3 @@ def refresh(body: RefreshRequest, db: DB) -> TokenResponse:
 def logout(body: RefreshRequest, db: DB) -> None:
     """Cancel this device's refresh token."""
     service.logout(db, body.refresh_token)
-
-
-@router.get("/me")
-def me(user: Annotated[User, Depends(get_current_user)]) -> MeResponse:
-    """Who am I? Needs a valid access token."""
-    return MeResponse.model_validate(user, from_attributes=True)

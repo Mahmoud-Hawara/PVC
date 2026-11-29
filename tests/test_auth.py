@@ -1,4 +1,4 @@
-"""API tests for login, refresh, logout and /auth/me."""
+"""API tests for login, refresh, logout, and /users/me with a token."""
 
 import pytest
 
@@ -59,20 +59,20 @@ def test_deactivated_user_is_treated_like_a_wrong_password(client, db, user):
     assert response.json()["detail"] == "Incorrect email or password"
 
 
-def test_me_works_with_an_access_token(client, user):
+def test_users_me_works_with_an_access_token(client, user):
     access_token = login(client).json()["access_token"]
 
-    response = client.get("/auth/me", headers={"Authorization": f"Bearer {access_token}"})
+    response = client.get("/users/me", headers={"Authorization": f"Bearer {access_token}"})
 
     assert response.status_code == 200
     assert response.json()["email"] == "mahmoud@example.com"
     assert "password_hash" not in response.json()
 
 
-def test_me_refuses_no_token_or_a_fake_token(client, user):
-    assert client.get("/auth/me").status_code == 401
+def test_users_me_refuses_no_token_or_a_fake_token(client, user):
+    assert client.get("/users/me").status_code == 401
     fake = {"Authorization": "Bearer not-a-real-token"}
-    assert client.get("/auth/me", headers=fake).status_code == 401
+    assert client.get("/users/me", headers=fake).status_code == 401
 
 
 def test_refresh_gives_a_new_pair(client, user):

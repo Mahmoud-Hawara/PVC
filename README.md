@@ -38,6 +38,16 @@ uv run uvicorn app.main:app --reload
 - API docs (Swagger): http://localhost:8000/docs
 - Health check: http://localhost:8000/health
 
+### Create your first user (once)
+
+There is no signup, so the first user is created from the terminal:
+
+```bash
+uv run python -m app.users.create_admin
+```
+
+It asks for your name, email and password, then saves you with a hashed password.
+
 ### 5. Test and lint
 
 ```bash

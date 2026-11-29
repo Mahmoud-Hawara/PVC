@@ -1,12 +1,12 @@
-"""The refresh_tokens table: one row per refresh token we ever gave out.
+"""Auth tables: refresh_tokens (one row per refresh token) and login_attempts (failed logins).
 
 A "session" is one login on one device. All rows of a session share `session_id`.
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -27,3 +27,22 @@ class RefreshToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set on refresh
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # cancelled
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class LoginAttempt(Base):
+    """One row per FAILED login. Kept as history; used to block password guessing."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (
+        Index("ix_login_attempts_email_created_at", "email", "created_at"),
+        Index("ix_login_attempts_ip_address_created_at", "ip_address", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255))  # as typed, lowercased (may not exist)
+    ip_address: Mapped[str | None] = mapped_column(String(45))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

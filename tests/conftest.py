@@ -32,13 +32,15 @@ if not database_name.endswith("_test"):
 # The app reads DATABASE_URL, so point it at the test database before the app is imported.
 os.environ["DATABASE_URL"] = test_database_url
 os.environ["ENVIRONMENT"] = "test"
+os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-only-for-tests-0123456789")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from app.core.database import Base, engine  # noqa: E402
+from app.auth import models as _auth_models  # noqa: E402, F401  (registers the table)
+from app.core.database import Base, engine, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.users import models as _users_models  # noqa: E402, F401  (registers the table)
 
@@ -64,5 +66,8 @@ def db():
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app)
+def client(db):
+    """A fake browser for calling the API. It uses the test's `db`, so its changes roll back too."""
+    app.dependency_overrides[get_db] = lambda: db
+    yield TestClient(app)
+    app.dependency_overrides.clear()

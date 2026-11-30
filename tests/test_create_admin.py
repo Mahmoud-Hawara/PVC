@@ -29,3 +29,29 @@ def test_refuses_a_short_password(db):
 def test_refuses_an_invalid_email(db):
     with pytest.raises(ValueError, match="valid email"):
         create_user(db, "Mahmoud", "Hawara", "not-an-email", "secret-password")
+
+
+def test_make_system_admin_creates_the_role_and_membership(db):
+    from app.users.create_admin import make_system_admin
+
+    user = create_user(db, "Mahmoud", "Hawara", "mahmoud@example.com", "secret-password")
+    membership = make_system_admin(db, user)
+
+    assert membership.company_id is None
+    assert membership.role.name == "System Admin"
+    assert membership.role.level == "system"
+
+
+def test_make_system_admin_twice_is_safe_and_keeps_one_role(db):
+    from sqlalchemy import func, select
+
+    from app.roles.models import Role
+    from app.users.create_admin import make_system_admin
+
+    first = create_user(db, "Mahmoud", "Hawara", "mahmoud@example.com", "secret-password")
+    second = create_user(db, "Other", "Dev", "dev@example.com", "secret-password")
+    make_system_admin(db, first)
+    make_system_admin(db, first)
+    make_system_admin(db, second)
+
+    assert db.scalar(select(func.count()).select_from(Role)) == 1

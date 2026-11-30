@@ -1,10 +1,15 @@
-"""Create the first user from the terminal (there is no signup endpoint).
+"""Create a System Admin from the terminal (there is no signup endpoint).
 
 Run it with:
 
     uv run python -m app.users.create_admin
 
-It asks for the user's details, checks them, hashes the password and saves the user.
+It asks for the email first:
+- New email: asks for name and password, creates the user, then makes them System Admin.
+- Existing email: does NOT touch the password; only makes that user System Admin.
+
+"Make System Admin" = create the "System Admin" role if it doesn't exist yet,
+and give the user a membership with that role and no company.
 """
 
 import re
@@ -13,12 +18,16 @@ from getpass import getpass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.companies import models as _companies_models  # noqa: F401  (registers the table)
 from app.core.database import SessionLocal
 from app.core.security import hash_password
+from app.memberships.models import Membership
+from app.roles.models import Role, RoleLevel
 from app.users.models import User
 
 MIN_PASSWORD_LENGTH = 8
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+SYSTEM_ADMIN_ROLE = "System Admin"
 
 
 def create_user(db: Session, first_name: str, last_name: str, email: str, password: str) -> User:
@@ -50,23 +59,53 @@ def create_user(db: Session, first_name: str, last_name: str, email: str, passwo
     return user
 
 
+def make_system_admin(db: Session, user: User) -> Membership:
+    """Give the user the System Admin role (no company). Safe to run twice.
+
+    Raises ValueError if the user already has another system/platform role.
+    """
+    role = db.scalar(select(Role).where(Role.name == SYSTEM_ADMIN_ROLE))
+    if role is None:
+        role = Role(name=SYSTEM_ADMIN_ROLE, level=RoleLevel.SYSTEM)
+        db.add(role)
+        db.flush()
+
+    membership = db.scalar(
+        select(Membership).where(Membership.user_id == user.id, Membership.company_id.is_(None))
+    )
+    if membership is None:
+        membership = Membership(user_id=user.id, company_id=None, role_id=role.id)
+        db.add(membership)
+    elif membership.role_id != role.id:
+        raise ValueError(f"{user.email} already has the role '{membership.role.name}'.")
+    membership.is_active = True
+    db.flush()
+    return membership
+
+
 def main() -> None:
-    first_name = input("First name: ")
-    last_name = input("Last name: ")
-    email = input("Email: ")
-    password = getpass("Password: ")  # hidden while typing
-    if getpass("Password again: ") != password:
-        print("❌ The two passwords don't match.")
-        raise SystemExit(1)
+    email = input("Email: ").strip().lower()
 
     with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
         try:
-            user = create_user(db, first_name, last_name, email, password)
+            if user is None:
+                first_name = input("First name: ")
+                last_name = input("Last name: ")
+                password = getpass("Password: ")  # hidden while typing
+                if getpass("Password again: ") != password:
+                    print("❌ The two passwords don't match.")
+                    raise SystemExit(1)
+                user = create_user(db, first_name, last_name, email, password)
+                print(f"✅ User created: {user.full_name} <{user.email}>")
+            else:
+                print(f"ℹ️  {user.email} already exists. The password stays the same.")
+            make_system_admin(db, user)
         except ValueError as error:
             print(f"❌ {error}")
             raise SystemExit(1) from None
         db.commit()
-        print(f"✅ User created: {user.full_name} <{user.email}>")
+        print(f"✅ {user.email} is a System Admin.")
 
 
 if __name__ == "__main__":

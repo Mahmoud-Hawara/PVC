@@ -40,8 +40,11 @@ from sqlalchemy import text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.auth import models as _auth_models  # noqa: E402, F401  (registers the table)
+from app.companies import models as _companies_models  # noqa: E402, F401
 from app.core.database import Base, engine, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.memberships import models as _memberships_models  # noqa: E402, F401
+from app.roles import models as _roles_models  # noqa: E402, F401
 from app.users import models as _users_models  # noqa: E402, F401  (registers the table)
 
 

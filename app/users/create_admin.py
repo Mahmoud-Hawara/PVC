@@ -9,7 +9,11 @@ It asks for the email first:
 - Existing email: does NOT touch the password; only makes that user System Admin.
 
 "Make System Admin" = create the "System Admin" role if it doesn't exist yet,
+give that role every permission in app/roles/permissions.py (re-run after adding new ones),
 and give the user a membership with that role and no company.
+
+The System Admin is a normal role: having a permission is not enough, the guard's level
+must also allow "system". For example PlatformGuard("companies.create") still blocks it.
 """
 
 import re
@@ -22,7 +26,8 @@ from app.companies import models as _companies_models  # noqa: F401  (registers 
 from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.memberships.models import Membership
-from app.roles.models import Role, RoleLevel
+from app.roles.models import Role, RoleLevel, RolePermission
+from app.roles.permissions import PERMISSIONS
 from app.users.models import User
 
 MIN_PASSWORD_LENGTH = 8
@@ -60,7 +65,7 @@ def create_user(db: Session, first_name: str, last_name: str, email: str, passwo
 
 
 def make_system_admin(db: Session, user: User) -> Membership:
-    """Give the user the System Admin role (no company). Safe to run twice.
+    """Give the user the System Admin role (no company), with every permission. Safe to re-run.
 
     Raises ValueError if the user already has another system/platform role.
     """
@@ -68,7 +73,9 @@ def make_system_admin(db: Session, user: User) -> Membership:
     if role is None:
         role = Role(name=SYSTEM_ADMIN_ROLE, level=RoleLevel.SYSTEM)
         db.add(role)
-        db.flush()
+    missing = PERMISSIONS.keys() - set(role.permission_names)
+    role.permissions.extend(RolePermission(permission=p) for p in sorted(missing))
+    db.flush()
 
     membership = db.scalar(
         select(Membership).where(Membership.user_id == user.id, Membership.company_id.is_(None))

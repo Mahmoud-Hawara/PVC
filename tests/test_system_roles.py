@@ -9,7 +9,7 @@ from tests.helpers import add_membership, auth_header, make_company, make_role, 
 @pytest.fixture
 def admin_headers(client, db):
     mahmoud = make_user(db, "mahmoud@example.com")
-    add_membership(db, mahmoud, make_role(db, "System Admin", "system"))
+    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(PERMISSIONS)))
     return auth_header(client, "mahmoud@example.com")
 
 

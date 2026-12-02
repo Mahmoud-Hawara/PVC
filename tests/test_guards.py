@@ -1,4 +1,4 @@
-"""The 3 guards. No real endpoint uses the platform and company guards yet,
+"""The guards. No real endpoint uses the platform and company guards yet,
 so this file adds small test-only endpoints to call them."""
 
 from typing import Annotated
@@ -6,32 +6,33 @@ from typing import Annotated
 import pytest
 from fastapi import APIRouter, Depends
 
-from app.auth.dependencies import Caller, company_guard, platform_guard, system_guard
+from app.auth.dependencies import Caller, CompanyGuard, PlatformGuard, SystemGuard
 from app.main import app
+from app.roles.permissions import PERMISSIONS
 from tests.helpers import add_membership, auth_header, make_company, make_role, make_user
 
 guards_router = APIRouter(prefix="/test-guards")
 
 
 @guards_router.get("/system")
-def system_only(caller: Annotated[Caller, Depends(system_guard())]):
+def system_only(caller: Annotated[Caller, Depends(SystemGuard("roles.manage"))]):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/platform-view")
 def platform_view(
-    caller: Annotated[Caller, Depends(platform_guard("companies.view", allow_system=True))],
+    caller: Annotated[Caller, Depends(PlatformGuard("companies.view"))],
 ):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/platform-create")
-def platform_create(caller: Annotated[Caller, Depends(platform_guard("companies.create"))]):
+def platform_create(caller: Annotated[Caller, Depends(PlatformGuard("companies.create"))]):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/company-view")
-def company_view(caller: Annotated[Caller, Depends(company_guard("companies.view"))]):
+def company_view(caller: Annotated[Caller, Depends(CompanyGuard("companies.view"))]):
     return {"company": caller.membership.company.name}
 
 
@@ -40,13 +41,14 @@ app.include_router(guards_router)
 
 @pytest.fixture
 def people(db):
-    """Mahmoud = System Admin, Omar = CEO, Sara = in Company A (with permission) and B (without)."""
+    """Mahmoud = System Admin (has every permission), Omar = CEO,
+    Sara = in Company A (with permission) and B (without)."""
     company_a = make_company(db, "Company A")
     company_b = make_company(db, "Company B")
     mahmoud = make_user(db, "mahmoud@example.com")
     omar = make_user(db, "omar@example.com")
     sara = make_user(db, "sara@example.com")
-    add_membership(db, mahmoud, make_role(db, "System Admin", "system"))
+    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(PERMISSIONS)))
     add_membership(
         db, omar, make_role(db, "CEO", "platform", ["companies.view", "companies.create"])
     )
@@ -82,8 +84,14 @@ def test_ceo_with_permission_passes_platform_guard(client, people):
     assert get(client, "platform-create", "omar@example.com").status_code == 200
 
 
-def test_system_admin_passes_only_where_endpoint_allows_it(client, people):
-    assert get(client, "platform-view", "mahmoud@example.com").status_code == 200
+def test_system_role_without_the_permission_fails(client, db, people):
+    dev = make_user(db, "dev@example.com")
+    add_membership(db, dev, make_role(db, "Junior Dev", "system", ["roles.view"]))
+    assert get(client, "system", "dev@example.com").status_code == 403
+
+
+def test_system_admin_is_blocked_on_platform_endpoints_even_with_the_permission(client, people):
+    assert get(client, "platform-view", "mahmoud@example.com").status_code == 403
     assert get(client, "platform-create", "mahmoud@example.com").status_code == 403
 
 
@@ -131,6 +139,11 @@ def test_suspended_company_fails(client, db, people):
     assert get(client, "company-view", "sara@example.com", people["a"]).status_code == 403
 
 
+def test_invalid_company_header_gets_400(client, people):
+    headers = auth_header(client, "sara@example.com") | {"X-Company-Id": "not-an-id"}
+    assert client.get("/test-guards/company-view", headers=headers).status_code == 400
+
+
 def test_unknown_permission_is_caught_when_the_code_loads():
     with pytest.raises(ValueError, match="Unknown permission"):
-        company_guard("parking.typo")
+        CompanyGuard("parking.typo")

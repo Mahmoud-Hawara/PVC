@@ -1,26 +1,23 @@
 """Checks that run before an endpoint (FastAPI "dependencies").
 
 - get_current_user: "who are you?" Any logged-in user.
-- system_guard():   system roles only (System Admin).
-- platform_guard(permission, allow_system=False):
-      a platform role (CEO side) with that permission,
-      or the System Admin if the endpoint says allow_system=True.
-- company_guard(permission):
-      reads the X-Company-Id header; you must be an active member of that active company,
-      and your role there must have that permission.
+- The guards: "are you allowed?" They all work exactly the same way (see Guard).
+  The only differences: which role level is allowed, and the permission.
 
-Each guard returns a Caller: the user plus the membership they are acting with.
+      SystemGuard("roles.manage")       system roles only
+      PlatformGuard("companies.view")   platform roles only (CEO side)
+      CompanyGuard("parking.close")     company roles only, in the company from X-Company-Id
+
 Failing "who are you?" gives 401. Failing "are you allowed?" gives 403.
 """
 
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, ClassVar
 
-from fastapi import Depends, Header, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import exists, func, select
+from fastapi import Depends, HTTPException, status
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.models import RefreshToken
@@ -28,12 +25,16 @@ from app.companies.models import Company
 from app.core.database import get_db
 from app.core.security import read_access_token
 from app.memberships.models import Membership
-from app.roles.models import Role, RoleLevel
+from app.roles.models import RoleLevel
 from app.roles.permissions import PERMISSIONS
 from app.users.models import User
 
 # Reads "Authorization: Bearer <token>" and adds the "Authorize" button in Swagger.
 _bearer = HTTPBearer(auto_error=False)
+
+# Reads "X-Company-Id: <company id>". Only CompanyGuard uses it.
+# It also appears in Swagger's "Authorize" dialog, so you can set it once there.
+_company_header = APIKeyHeader(name="X-Company-Id", auto_error=False)
 
 NOT_AUTHENTICATED = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -79,92 +80,77 @@ class Caller:
     membership: Membership
 
 
-def _membership_without_company(db: Session, user: User) -> Membership | None:
-    """The user's active system or platform membership (at most one exists)."""
-    return db.scalar(
-        select(Membership).where(
-            Membership.user_id == user.id,
-            Membership.company_id.is_(None),
-            Membership.is_active,
-        )
-    )
+class Guard:
+    """The one and only access check. Every guard runs these same 4 steps:
 
+    1. Who are you?                        (get_current_user, else 401)
+    2. Find your active membership:        in the company from X-Company-Id if this guard
+                                           needs a company, otherwise the one with no company
+    3. Is your role's level allowed here?  (else 403)
+    4. Does your role have the permission? (else 403)
 
-def _check_known(permission: str) -> None:
-    """Catch typos when the app starts, not when a user calls the endpoint."""
-    if permission not in PERMISSIONS:
-        raise ValueError(f"Unknown permission '{permission}'. Add it to app/roles/permissions.py.")
+    Children only set `level` and `needs_company`. Nothing else is different.
+    """
 
+    level: ClassVar[RoleLevel]
+    needs_company: ClassVar[bool]
 
-def system_guard() -> Callable[..., Caller]:
-    """System roles only. Usage: Depends(system_guard())"""
+    def __init__(self, permission: str):
+        # Catch typos when the app starts, not when a user calls the endpoint.
+        if permission not in PERMISSIONS:
+            raise ValueError(
+                f"Unknown permission '{permission}'. Add it to app/roles/permissions.py."
+            )
+        self.permission = permission
 
-    def guard(
+    def __call__(
+        self,
         user: Annotated[User, Depends(get_current_user)],
         db: Annotated[Session, Depends(get_db)],
+        company_header: Annotated[str | None, Depends(_company_header)],
     ) -> Caller:
-        membership = _membership_without_company(db, user)
-        if membership is None or membership.role.level != RoleLevel.SYSTEM:
+        company_id = self._company_id(company_header) if self.needs_company else None
+
+        membership = db.scalar(
+            select(Membership)
+            .outerjoin(Company, Membership.company_id == Company.id)
+            .where(
+                Membership.user_id == user.id,
+                Membership.company_id.is_not_distinct_from(company_id),
+                Membership.is_active,
+                or_(Membership.company_id.is_(None), Company.is_active),
+            )
+        )
+        if membership is None or membership.role.level != self.level:
+            raise NOT_ALLOWED
+        if self.permission not in membership.role.permission_names:
             raise NOT_ALLOWED
         return Caller(user, membership)
 
-    return guard
-
-
-def platform_guard(permission: str, allow_system: bool = False) -> Callable[..., Caller]:
-    """Platform roles with this permission; plus the System Admin if allow_system=True.
-
-    Usage: Depends(platform_guard("companies.view", allow_system=True))
-    """
-    _check_known(permission)
-
-    def guard(
-        user: Annotated[User, Depends(get_current_user)],
-        db: Annotated[Session, Depends(get_db)],
-    ) -> Caller:
-        membership = _membership_without_company(db, user)
-        if membership is None:
-            raise NOT_ALLOWED
-        role = membership.role
-        if role.level == RoleLevel.PLATFORM and permission in role.permission_names:
-            return Caller(user, membership)
-        if allow_system and role.level == RoleLevel.SYSTEM:
-            return Caller(user, membership)
-        raise NOT_ALLOWED
-
-    return guard
-
-
-def company_guard(permission: str) -> Callable[..., Caller]:
-    """Members of the company in the X-Company-Id header, whose role has this permission.
-
-    Usage: Depends(company_guard("parking.close"))
-    """
-    _check_known(permission)
-
-    def guard(
-        user: Annotated[User, Depends(get_current_user)],
-        db: Annotated[Session, Depends(get_db)],
-        x_company_id: Annotated[uuid.UUID | None, Header()] = None,
-    ) -> Caller:
-        if x_company_id is None:
+    @staticmethod
+    def _company_id(header: str | None) -> uuid.UUID:
+        if header is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="X-Company-Id header is required"
             )
-        membership = db.scalar(
-            select(Membership)
-            .join(Company, Membership.company_id == Company.id)
-            .join(Role, Membership.role_id == Role.id)
-            .where(
-                Membership.user_id == user.id,
-                Membership.company_id == x_company_id,
-                Membership.is_active,
-                Company.is_active,
-                Role.level == RoleLevel.COMPANY,
-            )
-        )
-        if membership is None or permission not in membership.role.permission_names:
-            raise NOT_ALLOWED
-        return Caller(user, membership)
+        try:
+            return uuid.UUID(header)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="X-Company-Id is not a valid id"
+            ) from None
 
-    return guard
+
+class SystemGuard(Guard):
+    level = RoleLevel.SYSTEM
+    needs_company = False
+
+
+class PlatformGuard(Guard):
+    level = RoleLevel.PLATFORM
+    needs_company = False
+
+
+class CompanyGuard(Guard):
+    level = RoleLevel.COMPANY
+    needs_company = True

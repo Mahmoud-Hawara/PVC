@@ -27,6 +27,14 @@ class Permission(StrEnum):
     COMPANIES_CREATE = "companies.create"
 
 
+# What the System Admin role gets (the create_admin script syncs it: adds missing, removes extras).
+# When you add a system endpoint, add its permission here too.
+SYSTEM_ADMIN_PERMISSIONS: list[Permission] = [
+    Permission.PERMISSIONS_READ,
+    Permission.ROLES_READ,
+    Permission.ROLES_CREATE,
+]
+
 # Shown next to each checkbox in the dashboard. Every permission must have one (a test checks).
 DESCRIPTIONS: dict[Permission, str] = {
     Permission.PERMISSIONS_READ: "See the permissions list",

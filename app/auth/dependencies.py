@@ -30,11 +30,16 @@ from app.roles.permissions import Permission
 from app.users.models import User
 
 # Reads "Authorization: Bearer <token>" and adds the "Authorize" button in Swagger.
-_bearer = HTTPBearer(auto_error=False)
+_bearer = HTTPBearer(auto_error=False, description="Paste the access_token from POST /auth/login.")
 
 # Reads "X-Company-Id: <company id>". Only CompanyGuard uses it.
 # It also appears in Swagger's "Authorize" dialog, so you can set it once there.
-_company_header = APIKeyHeader(name="X-Company-Id", auto_error=False)
+_company_header = APIKeyHeader(
+    name="X-Company-Id",
+    scheme_name="X-Company-Id",
+    auto_error=False,
+    description="Only for company endpoints: the company id from GET /users/me/memberships.",
+)
 
 NOT_AUTHENTICATED = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -103,6 +108,13 @@ class Guard:
             raise ValueError(
                 f"Unknown permission '{permission}'. Add it to app/roles/permissions.py."
             ) from None
+
+    def describe(self) -> str:
+        """'Who can call it', shown in Swagger for every endpoint that uses this guard."""
+        text = f"**{self.level.value}** roles with the permission `{self.permission.value}`"
+        if self.needs_company:
+            text += ", in the company sent in the `X-Company-Id` header"
+        return text
 
     def __call__(
         self,

@@ -23,7 +23,7 @@ def _to_response(role: Role) -> RoleResponse:
 
 @router.get("/permissions")
 def list_permissions(
-    _: Annotated[Caller, Depends(SystemGuard(Permission.ROLES_READ))],
+    _: Annotated[Caller, Depends(SystemGuard(Permission.PERMISSIONS_READ))],
 ) -> list[PermissionResponse]:
     """Every permission that exists (the checkboxes when creating a role)."""
     return [

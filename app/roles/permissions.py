@@ -15,6 +15,9 @@ from enum import StrEnum
 
 
 class Permission(StrEnum):
+    # Permissions
+    PERMISSIONS_READ = "permissions.read"
+
     # Roles
     ROLES_READ = "roles.read"
     ROLES_CREATE = "roles.create"
@@ -34,7 +37,8 @@ class Permission(StrEnum):
 
 # Shown next to each checkbox in the dashboard. Every permission must have one (a test checks).
 DESCRIPTIONS: dict[Permission, str] = {
-    Permission.ROLES_READ: "See roles and the permissions list",
+    Permission.PERMISSIONS_READ: "See the permissions list",
+    Permission.ROLES_READ: "See roles",
     Permission.ROLES_CREATE: "Create roles",
     Permission.COMPANIES_READ: "See companies",
     Permission.COMPANIES_CREATE: "Create companies",

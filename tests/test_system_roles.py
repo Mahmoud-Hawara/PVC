@@ -20,14 +20,6 @@ def test_list_permissions(client, admin_headers):
     assert {p["name"] for p in response.json()} == {p.value for p in Permission}
 
 
-def test_permissions_are_grouped_by_resource(client, admin_headers):
-    body = client.get("/system/permissions", headers=admin_headers).json()
-
-    roles_create = next(p for p in body if p["name"] == "roles.create")
-    assert roles_create["resource"] == "roles"
-    assert roles_create["action"] == "create"
-
-
 def test_every_permission_has_a_description():
     assert set(DESCRIPTIONS) == set(Permission)
 

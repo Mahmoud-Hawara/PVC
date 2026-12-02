@@ -26,14 +26,6 @@ class Permission(StrEnum):
     COMPANIES_READ = "companies.read"
     COMPANIES_CREATE = "companies.create"
 
-    @property
-    def resource(self) -> str:
-        return self.value.split(".", 1)[0]
-
-    @property
-    def action(self) -> str:
-        return self.value.split(".", 1)[1]
-
 
 # Shown next to each checkbox in the dashboard. Every permission must have one (a test checks).
 DESCRIPTIONS: dict[Permission, str] = {

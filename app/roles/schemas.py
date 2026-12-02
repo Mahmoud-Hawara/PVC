@@ -8,8 +8,6 @@ from pydantic import BaseModel, Field
 
 class PermissionResponse(BaseModel):
     name: str = Field(examples=["roles.create"])
-    resource: str = Field(description="Group the checkboxes by this.", examples=["roles"])
-    action: str = Field(description="read, create, update or delete.", examples=["create"])
     description: str = Field(examples=["Create roles"])
 
 

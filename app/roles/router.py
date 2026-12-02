@@ -27,13 +27,8 @@ def list_permissions(
     _: Annotated[Caller, Depends(SystemGuard(Permission.PERMISSIONS_READ))],
 ) -> list[PermissionResponse]:
     """Every permission that exists. The dashboard shows them as checkboxes when creating
-    a role, grouped by `resource`."""
-    return [
-        PermissionResponse(
-            name=p.value, resource=p.resource, action=p.action, description=DESCRIPTIONS[p]
-        )
-        for p in Permission
-    ]
+    a role."""
+    return [PermissionResponse(name=p.value, description=DESCRIPTIONS[p]) for p in Permission]
 
 
 @router.get("/roles", summary="List all roles")

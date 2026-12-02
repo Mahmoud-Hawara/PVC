@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth.router import router as auth_router
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.roles.router import router as roles_router
 from app.users.router import router as users_router
 
 settings = get_settings()
@@ -16,6 +17,7 @@ settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.1.0")
 app.include_router(auth_router)
 app.include_router(users_router)
+app.include_router(roles_router)
 
 
 @app.get("/health", tags=["system"])

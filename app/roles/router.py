@@ -5,11 +5,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import Caller, SystemGuard
+from app.auth.dependencies import Caller, Guard
 from app.core.database import get_db
 from app.core.errors import error_response
 from app.roles import service
-from app.roles.models import Role
+from app.roles.models import Role, RoleLevel
 from app.roles.permissions import DESCRIPTIONS, Permission
 from app.roles.schemas import PermissionResponse, RoleCreate, RoleResponse
 
@@ -24,7 +24,7 @@ def _to_response(role: Role) -> RoleResponse:
 
 @router.get("/permissions", summary="List all permissions")
 def list_permissions(
-    _: Annotated[Caller, Depends(SystemGuard(Permission.PERMISSIONS_READ))],
+    _: Annotated[Caller, Depends(Guard(Permission.PERMISSIONS_READ, levels=[RoleLevel.SYSTEM]))],
 ) -> list[PermissionResponse]:
     """Every permission that exists. The dashboard shows them as checkboxes when creating
     a role."""
@@ -33,7 +33,7 @@ def list_permissions(
 
 @router.get("/roles", summary="List all roles")
 def list_roles(
-    _: Annotated[Caller, Depends(SystemGuard(Permission.ROLES_READ))],
+    _: Annotated[Caller, Depends(Guard(Permission.ROLES_READ, levels=[RoleLevel.SYSTEM]))],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[RoleResponse]:
     """Every role, with its level and permissions."""
@@ -53,7 +53,7 @@ def list_roles(
 )
 def create_role(
     body: RoleCreate,
-    _: Annotated[Caller, Depends(SystemGuard(Permission.ROLES_CREATE))],
+    _: Annotated[Caller, Depends(Guard(Permission.ROLES_CREATE, levels=[RoleLevel.SYSTEM]))],
     db: Annotated[Session, Depends(get_db)],
 ) -> RoleResponse:
     """Create a **platform** or **company** role from existing permissions.

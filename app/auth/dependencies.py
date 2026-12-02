@@ -1,19 +1,18 @@
 """Checks that run before an endpoint (FastAPI "dependencies").
 
 - get_current_user: "who are you?" Any logged-in user.
-- The guards: "are you allowed?" They all work exactly the same way (see Guard).
-  The only differences: which role level is allowed, and the permission.
+- Guard: "are you allowed?" One class for every endpoint. Each endpoint writes its own
+  "sign": the permission needed and the role levels allowed in.
 
-      SystemGuard(Permission.ROLES_CREATE)       system roles only
-      PlatformGuard(Permission.COMPANIES_READ)   platform roles only (CEO side)
-      CompanyGuard(Permission.PARKING_CLOSE)     company roles only, company from X-Company-Id
+      Guard(Permission.ROLES_CREATE, levels=[RoleLevel.SYSTEM])
+      Guard(Permission.INVITATIONS_CREATE, levels=[RoleLevel.PLATFORM, RoleLevel.COMPANY])
 
 Failing "who are you?" gives 401. Failing "are you allowed?" gives 403.
 """
 
 import uuid
 from dataclasses import dataclass
-from typing import Annotated, ClassVar
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
@@ -32,7 +31,7 @@ from app.users.models import User
 # Reads "Authorization: Bearer <token>" and adds the "Authorize" button in Swagger.
 _bearer = HTTPBearer(auto_error=False, description="Paste the access_token from POST /auth/login.")
 
-# Reads "X-Company-Id: <company id>". Only CompanyGuard uses it.
+# Reads "X-Company-Id: <company id>". Company people send it; others leave it empty.
 # It also appears in Swagger's "Authorize" dialog, so you can set it once there.
 _company_header = APIKeyHeader(
     name="X-Company-Id",
@@ -86,21 +85,19 @@ class Caller:
 
 
 class Guard:
-    """The one and only access check. Every guard runs these same 4 steps:
+    """The one and only access check. Every endpoint runs these same 4 steps:
 
     1. Who are you?                        (get_current_user, else 401)
-    2. Find your active membership:        in the company from X-Company-Id if this guard
-                                           needs a company, otherwise the one with no company
-    3. Is your role's level allowed here?  (else 403)
+    2. Find your active membership:        X-Company-Id header sent -> your membership in
+                                           that company; no header -> your membership with
+                                           no company (system or platform, you have one)
+    3. Is your role's level in `levels`?   (else 403)
     4. Does your role have the permission? (else 403)
 
-    Children only set `level` and `needs_company`. Nothing else is different.
+    If company is the only level allowed, the X-Company-Id header is required (else 400).
     """
 
-    level: ClassVar[RoleLevel]
-    needs_company: ClassVar[bool]
-
-    def __init__(self, permission: Permission):
+    def __init__(self, permission: Permission, levels: list[RoleLevel]):
         # Catch mistakes when the app starts, not when a user calls the endpoint.
         try:
             self.permission = Permission(permission)
@@ -108,12 +105,21 @@ class Guard:
             raise ValueError(
                 f"Unknown permission '{permission}'. Add it to app/roles/permissions.py."
             ) from None
+        if not levels:
+            raise ValueError("A guard needs at least one level.")
+        self.levels = [RoleLevel(level) for level in levels]
+
+    @property
+    def needs_company(self) -> bool:
+        """Only company roles are allowed, so the caller must say which company."""
+        return self.levels == [RoleLevel.COMPANY]
 
     def describe(self) -> str:
         """'Who can call it', shown in Swagger for every endpoint that uses this guard."""
-        text = f"**{self.level.value}** roles with the permission `{self.permission.value}`"
-        if self.needs_company:
-            text += ", in the company sent in the `X-Company-Id` header"
+        names = ", ".join(f"**{level.value}**" for level in self.levels)
+        text = f"{names} roles with the permission `{self.permission.value}`"
+        if RoleLevel.COMPANY in self.levels:
+            text += ". Company roles send their company in the `X-Company-Id` header"
         return text
 
     def __call__(
@@ -122,7 +128,11 @@ class Guard:
         db: Annotated[Session, Depends(get_db)],
         company_header: Annotated[str | None, Depends(_company_header)],
     ) -> Caller:
-        company_id = self._company_id(company_header) if self.needs_company else None
+        if company_header is None and self.needs_company:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="X-Company-Id header is required"
+            )
+        company_id = self._company_id(company_header) if company_header is not None else None
 
         membership = db.scalar(
             select(Membership)
@@ -134,36 +144,17 @@ class Guard:
                 or_(Membership.company_id.is_(None), Company.is_active),
             )
         )
-        if membership is None or membership.role.level != self.level:
+        if membership is None or membership.role.level not in self.levels:
             raise NOT_ALLOWED
         if self.permission not in membership.role.permission_names:
             raise NOT_ALLOWED
         return Caller(user, membership)
 
     @staticmethod
-    def _company_id(header: str | None) -> uuid.UUID:
-        if header is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="X-Company-Id header is required"
-            )
+    def _company_id(header: str) -> uuid.UUID:
         try:
             return uuid.UUID(header)
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="X-Company-Id is not a valid id"
             ) from None
-
-
-class SystemGuard(Guard):
-    level = RoleLevel.SYSTEM
-    needs_company = False
-
-
-class PlatformGuard(Guard):
-    level = RoleLevel.PLATFORM
-    needs_company = False
-
-
-class CompanyGuard(Guard):
-    level = RoleLevel.COMPANY
-    needs_company = True

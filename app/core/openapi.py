@@ -2,8 +2,7 @@
 
 The access line is read from the endpoint's own guard, so the docs can never disagree with
 the code:
-- an endpoint with a guard (SystemGuard, PlatformGuard, CompanyGuard) -> the guard's level
-  and permission, plus its 401 / 403 errors
+- an endpoint with a Guard -> the guard's levels and permission, plus its 401 / 403 errors
 - an endpoint with get_current_user -> "any logged-in user", plus its 401 error
 - anything else -> "anyone, no login needed"
 """
@@ -17,6 +16,7 @@ from fastapi.routing import APIRoute
 
 from app.auth.dependencies import Guard, get_current_user
 from app.core.errors import error_response
+from app.roles.models import RoleLevel
 
 DESCRIPTION = """
 Backend for the parking, valet and car-wash platform.
@@ -56,7 +56,7 @@ NOT_ALLOWED = error_response(
     "Logged in, but your role is not allowed here", "You are not allowed to do this"
 )
 COMPANY_MISSING = error_response(
-    "Company endpoint called without a valid X-Company-Id", "X-Company-Id header is required"
+    "X-Company-Id is missing or not a valid id", "X-Company-Id header is required"
 )
 
 
@@ -75,7 +75,7 @@ def _access(route: Any) -> tuple[str, dict[str, dict]]:
     guard = next((c for c in calls if isinstance(c, Guard)), None)
     if guard is not None:
         errors = {"401": NOT_LOGGED_IN, "403": NOT_ALLOWED}
-        if guard.needs_company:
+        if RoleLevel.COMPANY in guard.levels:
             errors["400"] = COMPANY_MISSING
         return guard.describe(), errors
     if get_current_user in calls:

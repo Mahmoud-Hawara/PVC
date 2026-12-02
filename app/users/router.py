@@ -16,19 +16,21 @@ from app.users.schemas import MembershipResponse, UserResponse
 router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.get("/me")
+@router.get("/me", summary="My profile")
 def me(user: Annotated[User, Depends(get_current_user)]) -> UserResponse:
-    """Who am I? Needs a valid access token."""
+    """The logged-in user's profile."""
     return UserResponse.model_validate(user, from_attributes=True)
 
 
-@router.get("/me/memberships")
+@router.get("/me/memberships", summary="My companies and roles")
 def my_memberships(
     user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]
 ) -> list[MembershipResponse]:
-    """Where can I work? The app uses this for the company picker after login.
+    """Every place the logged-in user can work, with their role there.
+    The app uses it for the company picker after login.
 
-    Only active memberships, in active companies (or with no company).
+    `company` is `null` for system and platform roles. Only active memberships in active
+    companies are listed.
     """
     memberships = db.scalars(
         select(Membership)

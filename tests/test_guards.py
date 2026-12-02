@@ -8,31 +8,31 @@ from fastapi import APIRouter, Depends
 
 from app.auth.dependencies import Caller, CompanyGuard, PlatformGuard, SystemGuard
 from app.main import app
-from app.roles.permissions import PERMISSIONS
+from app.roles.permissions import Permission
 from tests.helpers import add_membership, auth_header, make_company, make_role, make_user
 
 guards_router = APIRouter(prefix="/test-guards")
 
 
 @guards_router.get("/system")
-def system_only(caller: Annotated[Caller, Depends(SystemGuard("roles.manage"))]):
+def system_only(caller: Annotated[Caller, Depends(SystemGuard(Permission.ROLES_CREATE))]):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/platform-view")
 def platform_view(
-    caller: Annotated[Caller, Depends(PlatformGuard("companies.view"))],
+    caller: Annotated[Caller, Depends(PlatformGuard(Permission.COMPANIES_READ))],
 ):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/platform-create")
-def platform_create(caller: Annotated[Caller, Depends(PlatformGuard("companies.create"))]):
+def platform_create(caller: Annotated[Caller, Depends(PlatformGuard(Permission.COMPANIES_CREATE))]):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/company-view")
-def company_view(caller: Annotated[Caller, Depends(CompanyGuard("companies.view"))]):
+def company_view(caller: Annotated[Caller, Depends(CompanyGuard(Permission.COMPANIES_READ))]):
     return {"company": caller.membership.company.name}
 
 
@@ -48,11 +48,11 @@ def people(db):
     mahmoud = make_user(db, "mahmoud@example.com")
     omar = make_user(db, "omar@example.com")
     sara = make_user(db, "sara@example.com")
-    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(PERMISSIONS)))
+    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(Permission)))
     add_membership(
-        db, omar, make_role(db, "CEO", "platform", ["companies.view", "companies.create"])
+        db, omar, make_role(db, "CEO", "platform", ["companies.read", "companies.create"])
     )
-    add_membership(db, sara, make_role(db, "Viewer", "company", ["companies.view"]), company_a)
+    add_membership(db, sara, make_role(db, "Viewer", "company", ["companies.read"]), company_a)
     add_membership(db, sara, make_role(db, "Nobody", "company"), company_b)
     return {"a": company_a, "b": company_b}
 
@@ -86,7 +86,7 @@ def test_ceo_with_permission_passes_platform_guard(client, people):
 
 def test_system_role_without_the_permission_fails(client, db, people):
     dev = make_user(db, "dev@example.com")
-    add_membership(db, dev, make_role(db, "Junior Dev", "system", ["roles.view"]))
+    add_membership(db, dev, make_role(db, "Junior Dev", "system", ["roles.read"]))
     assert get(client, "system", "dev@example.com").status_code == 403
 
 
@@ -101,7 +101,7 @@ def test_company_people_fail_platform_guard(client, people):
 
 def test_platform_role_without_the_permission_fails(client, db, people):
     staff = make_user(db, "staff@example.com")
-    add_membership(db, staff, make_role(db, "CEO Staff", "platform", ["companies.view"]))
+    add_membership(db, staff, make_role(db, "CEO Staff", "platform", ["companies.read"]))
     assert get(client, "platform-view", "staff@example.com").status_code == 200
     assert get(client, "platform-create", "staff@example.com").status_code == 403
 
@@ -128,7 +128,7 @@ def test_non_member_fails_even_system_admin(client, people):
 
 def test_removed_member_fails(client, db, people):
     nour = make_user(db, "nour@example.com")
-    viewer = make_role(db, "Viewer 2", "company", ["companies.view"])
+    viewer = make_role(db, "Viewer 2", "company", ["companies.read"])
     add_membership(db, nour, viewer, people["a"], is_active=False)
     assert get(client, "company-view", "nour@example.com", people["a"]).status_code == 403
 

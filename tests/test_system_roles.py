@@ -2,14 +2,14 @@
 
 import pytest
 
-from app.roles.permissions import PERMISSIONS
+from app.roles.permissions import DESCRIPTIONS, Permission
 from tests.helpers import add_membership, auth_header, make_company, make_role, make_user
 
 
 @pytest.fixture
 def admin_headers(client, db):
     mahmoud = make_user(db, "mahmoud@example.com")
-    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(PERMISSIONS)))
+    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(Permission)))
     return auth_header(client, "mahmoud@example.com")
 
 
@@ -17,17 +17,35 @@ def test_list_permissions(client, admin_headers):
     response = client.get("/system/permissions", headers=admin_headers)
 
     assert response.status_code == 200
-    assert {p["name"] for p in response.json()} == set(PERMISSIONS)
+    assert {p["name"] for p in response.json()} == {p.value for p in Permission}
+
+
+def test_permissions_are_grouped_by_resource(client, admin_headers):
+    body = client.get("/system/permissions", headers=admin_headers).json()
+
+    roles_create = next(p for p in body if p["name"] == "roles.create")
+    assert roles_create["resource"] == "roles"
+    assert roles_create["action"] == "create"
+
+
+def test_every_permission_has_a_description():
+    assert set(DESCRIPTIONS) == set(Permission)
+
+
+def test_every_permission_follows_the_naming_rule():
+    for permission in Permission:
+        resource, action = permission.value.split(".")
+        assert resource and action == action.lower()
 
 
 def test_create_and_list_a_role(client, admin_headers):
     response = client.post(
         "/system/roles",
-        json={"name": "CEO", "level": "platform", "permissions": ["companies.view"]},
+        json={"name": "CEO", "level": "platform", "permissions": ["companies.read"]},
         headers=admin_headers,
     )
     assert response.status_code == 201
-    assert response.json()["permissions"] == ["companies.view"]
+    assert response.json()["permissions"] == ["companies.read"]
 
     names = [r["name"] for r in client.get("/system/roles", headers=admin_headers).json()]
     assert "CEO" in names
@@ -59,7 +77,7 @@ def test_system_roles_cannot_be_created_from_the_api(client, admin_headers):
 
 def test_non_system_user_cannot_use_system_endpoints(client, db):
     omar = make_user(db, "omar@example.com")
-    add_membership(db, omar, make_role(db, "CEO", "platform", ["companies.view"]))
+    add_membership(db, omar, make_role(db, "CEO", "platform", ["companies.read"]))
     headers = auth_header(client, "omar@example.com")
 
     assert client.get("/system/roles", headers=headers).status_code == 403

@@ -49,7 +49,7 @@ class Role(Base):
 
 
 class RolePermission(Base):
-    """One row = "this role has this permission". The name must be in PERMISSIONS."""
+    """One row = "this role has this permission". The name must be a Permission."""
 
     __tablename__ = "role_permissions"
 

@@ -13,7 +13,7 @@ give that role every permission in app/roles/permissions.py (re-run after adding
 and give the user a membership with that role and no company.
 
 The System Admin is a normal role: having a permission is not enough, the guard's level
-must also allow "system". For example PlatformGuard("companies.create") still blocks it.
+must also allow "system". For example PlatformGuard(Permission.COMPANIES_CREATE) still blocks it.
 """
 
 import re
@@ -27,7 +27,7 @@ from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.memberships.models import Membership
 from app.roles.models import Role, RoleLevel, RolePermission
-from app.roles.permissions import PERMISSIONS
+from app.roles.permissions import Permission
 from app.users.models import User
 
 MIN_PASSWORD_LENGTH = 8
@@ -73,7 +73,7 @@ def make_system_admin(db: Session, user: User) -> Membership:
     if role is None:
         role = Role(name=SYSTEM_ADMIN_ROLE, level=RoleLevel.SYSTEM)
         db.add(role)
-    missing = PERMISSIONS.keys() - set(role.permission_names)
+    missing = {p.value for p in Permission} - set(role.permission_names)
     role.permissions.extend(RolePermission(permission=p) for p in sorted(missing))
     db.flush()
 

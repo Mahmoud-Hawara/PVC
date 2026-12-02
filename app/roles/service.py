@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.roles.models import Role, RolePermission
-from app.roles.permissions import PERMISSIONS
+from app.roles.permissions import Permission
 
 
 class RoleNameTaken(Exception):
@@ -22,7 +22,7 @@ def list_roles(db: Session) -> list[Role]:
 
 def create_role(db: Session, name: str, level: str, permissions: list[str]) -> Role:
     name = name.strip()
-    unknown = sorted(set(permissions) - PERMISSIONS.keys())
+    unknown = sorted(set(permissions) - {p.value for p in Permission})
     if unknown:
         raise UnknownPermissions(unknown)
     if db.scalar(select(Role).where(Role.name == name)):

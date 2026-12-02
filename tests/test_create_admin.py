@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.roles.permissions import PERMISSIONS
+from app.roles.permissions import Permission
 from app.users.create_admin import create_user
 
 
@@ -41,7 +41,7 @@ def test_make_system_admin_creates_the_role_and_membership(db):
     assert membership.company_id is None
     assert membership.role.name == "System Admin"
     assert membership.role.level == "system"
-    assert set(membership.role.permission_names) == set(PERMISSIONS)
+    assert set(membership.role.permission_names) == {p.value for p in Permission}
 
 
 def test_make_system_admin_twice_is_safe_and_keeps_one_role(db):
@@ -59,13 +59,19 @@ def test_make_system_admin_twice_is_safe_and_keeps_one_role(db):
     assert db.scalar(select(func.count()).select_from(Role)) == 1
 
 
-def test_rerunning_adds_new_permissions_to_the_system_admin_role(db, monkeypatch):
-    from app.users import create_admin
+def test_rerunning_gives_the_system_admin_role_any_missing_permissions(db):
+    """Simulates adding a new permission to the code after the role already existed."""
+    from app.roles.models import Role, RolePermission
+    from app.users.create_admin import make_system_admin
 
+    old_role = Role(
+        name="System Admin",
+        level="system",
+        permissions=[RolePermission(permission=Permission.ROLES_READ)],
+    )
+    db.add(old_role)
     user = create_user(db, "Mahmoud", "Hawara", "mahmoud@example.com", "secret-password")
-    create_admin.make_system_admin(db, user)
 
-    monkeypatch.setitem(PERMISSIONS, "roles.new_thing", "A permission added later")
-    membership = create_admin.make_system_admin(db, user)
+    membership = make_system_admin(db, user)
 
-    assert "roles.new_thing" in membership.role.permission_names
+    assert set(membership.role.permission_names) == {p.value for p in Permission}

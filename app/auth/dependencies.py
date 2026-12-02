@@ -4,9 +4,9 @@
 - The guards: "are you allowed?" They all work exactly the same way (see Guard).
   The only differences: which role level is allowed, and the permission.
 
-      SystemGuard("roles.manage")       system roles only
-      PlatformGuard("companies.view")   platform roles only (CEO side)
-      CompanyGuard("parking.close")     company roles only, in the company from X-Company-Id
+      SystemGuard(Permission.ROLES_CREATE)       system roles only
+      PlatformGuard(Permission.COMPANIES_READ)   platform roles only (CEO side)
+      CompanyGuard(Permission.PARKING_CLOSE)     company roles only, company from X-Company-Id
 
 Failing "who are you?" gives 401. Failing "are you allowed?" gives 403.
 """
@@ -26,7 +26,7 @@ from app.core.database import get_db
 from app.core.security import read_access_token
 from app.memberships.models import Membership
 from app.roles.models import RoleLevel
-from app.roles.permissions import PERMISSIONS
+from app.roles.permissions import Permission
 from app.users.models import User
 
 # Reads "Authorization: Bearer <token>" and adds the "Authorize" button in Swagger.
@@ -95,13 +95,14 @@ class Guard:
     level: ClassVar[RoleLevel]
     needs_company: ClassVar[bool]
 
-    def __init__(self, permission: str):
-        # Catch typos when the app starts, not when a user calls the endpoint.
-        if permission not in PERMISSIONS:
+    def __init__(self, permission: Permission):
+        # Catch mistakes when the app starts, not when a user calls the endpoint.
+        try:
+            self.permission = Permission(permission)
+        except ValueError:
             raise ValueError(
                 f"Unknown permission '{permission}'. Add it to app/roles/permissions.py."
-            )
-        self.permission = permission
+            ) from None
 
     def __call__(
         self,

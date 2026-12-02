@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field
 
 
 class PermissionResponse(BaseModel):
-    name: str
+    name: str  # e.g. "roles.create"
+    resource: str  # "roles": group the checkboxes by this
+    action: str  # "create"
     description: str
 
 

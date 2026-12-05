@@ -9,11 +9,8 @@ It asks for the email first:
 - Existing email: does NOT touch the password; only makes that user System Admin.
 
 "Make System Admin" = create the "System Admin" role if it doesn't exist yet,
-give that role every permission in app/roles/permissions.py (re-run after adding new ones),
-and give the user a membership with that role and no company.
-
-The System Admin is a normal role: having a permission is not enough, the guard's level
-must also allow "system". For example PlatformGuard(Permission.COMPANIES_CREATE) still blocks it.
+give that role exactly SYSTEM_ADMIN_PERMISSIONS (app/roles/permissions.py; re-run after
+changing that list), and give the user a membership with that role and no company.
 """
 
 import re
@@ -27,7 +24,7 @@ from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.memberships.models import Membership
 from app.roles.models import Role, RoleLevel, RolePermission
-from app.roles.permissions import Permission
+from app.roles.permissions import SYSTEM_ADMIN_PERMISSIONS
 from app.users.models import User
 
 MIN_PASSWORD_LENGTH = 8
@@ -65,7 +62,10 @@ def create_user(db: Session, first_name: str, last_name: str, email: str, passwo
 
 
 def make_system_admin(db: Session, user: User) -> Membership:
-    """Give the user the System Admin role (no company), with every permission. Safe to re-run.
+    """Give the user the System Admin role (no company). Safe to re-run.
+
+    The role ends up with exactly SYSTEM_ADMIN_PERMISSIONS: missing ones are added,
+    extra ones removed.
 
     Raises ValueError if the user already has another system/platform role.
     """
@@ -73,7 +73,10 @@ def make_system_admin(db: Session, user: User) -> Membership:
     if role is None:
         role = Role(name=SYSTEM_ADMIN_ROLE, level=RoleLevel.SYSTEM)
         db.add(role)
-    missing = {p.value for p in Permission} - set(role.permission_names)
+    wanted = {p.value for p in SYSTEM_ADMIN_PERMISSIONS}
+    for extra in [rp for rp in role.permissions if rp.permission not in wanted]:
+        role.permissions.remove(extra)
+    missing = wanted - set(role.permission_names)
     role.permissions.extend(RolePermission(permission=p) for p in sorted(missing))
     db.flush()
 

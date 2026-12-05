@@ -2,14 +2,14 @@
 
 import pytest
 
-from app.roles.permissions import DESCRIPTIONS, Permission
+from app.roles.permissions import DESCRIPTIONS, SYSTEM_ADMIN_PERMISSIONS, Permission
 from tests.helpers import add_membership, auth_header, make_company, make_role, make_user
 
 
 @pytest.fixture
 def admin_headers(client, db):
     mahmoud = make_user(db, "mahmoud@example.com")
-    add_membership(db, mahmoud, make_role(db, "System Admin", "system", list(Permission)))
+    add_membership(db, mahmoud, make_role(db, "System Admin", "system", SYSTEM_ADMIN_PERMISSIONS))
     return auth_header(client, "mahmoud@example.com")
 
 
@@ -20,12 +20,8 @@ def test_list_permissions(client, admin_headers):
     assert {p["name"] for p in response.json()} == {p.value for p in Permission}
 
 
-def test_permissions_are_grouped_by_resource(client, admin_headers):
-    body = client.get("/system/permissions", headers=admin_headers).json()
-
-    roles_create = next(p for p in body if p["name"] == "roles.create")
-    assert roles_create["resource"] == "roles"
-    assert roles_create["action"] == "create"
+def test_system_admin_permissions_are_real_permissions():
+    assert set(SYSTEM_ADMIN_PERMISSIONS) <= set(Permission)
 
 
 def test_every_permission_has_a_description():

@@ -26,14 +26,14 @@ class Permission(StrEnum):
     COMPANIES_READ = "companies.read"
     COMPANIES_CREATE = "companies.create"
 
-    @property
-    def resource(self) -> str:
-        return self.value.split(".", 1)[0]
 
-    @property
-    def action(self) -> str:
-        return self.value.split(".", 1)[1]
-
+# What the System Admin role gets (the create_admin script syncs it: adds missing, removes extras).
+# When you add a system endpoint, add its permission here too.
+SYSTEM_ADMIN_PERMISSIONS: list[Permission] = [
+    Permission.PERMISSIONS_READ,
+    Permission.ROLES_READ,
+    Permission.ROLES_CREATE,
+]
 
 # Shown next to each checkbox in the dashboard. Every permission must have one (a test checks).
 DESCRIPTIONS: dict[Permission, str] = {

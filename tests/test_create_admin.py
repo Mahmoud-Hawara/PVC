@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.roles.permissions import Permission
+from app.roles.permissions import SYSTEM_ADMIN_PERMISSIONS, Permission
 from app.users.create_admin import create_user
 
 
@@ -41,7 +41,7 @@ def test_make_system_admin_creates_the_role_and_membership(db):
     assert membership.company_id is None
     assert membership.role.name == "System Admin"
     assert membership.role.level == "system"
-    assert set(membership.role.permission_names) == {p.value for p in Permission}
+    assert set(membership.role.permission_names) == {p.value for p in SYSTEM_ADMIN_PERMISSIONS}
 
 
 def test_make_system_admin_twice_is_safe_and_keeps_one_role(db):
@@ -59,19 +59,23 @@ def test_make_system_admin_twice_is_safe_and_keeps_one_role(db):
     assert db.scalar(select(func.count()).select_from(Role)) == 1
 
 
-def test_rerunning_gives_the_system_admin_role_any_missing_permissions(db):
-    """Simulates adding a new permission to the code after the role already existed."""
+def test_rerunning_syncs_the_system_admin_role_to_exactly_the_list(db):
+    """Missing permissions are added and extra ones (like companies.create) removed."""
     from app.roles.models import Role, RolePermission
     from app.users.create_admin import make_system_admin
 
     old_role = Role(
         name="System Admin",
         level="system",
-        permissions=[RolePermission(permission=Permission.ROLES_READ)],
+        permissions=[
+            RolePermission(permission=Permission.ROLES_READ),
+            RolePermission(permission=Permission.COMPANIES_CREATE),
+        ],
     )
     db.add(old_role)
     user = create_user(db, "Mahmoud", "Hawara", "mahmoud@example.com", "secret-password")
 
     membership = make_system_admin(db, user)
 
-    assert set(membership.role.permission_names) == {p.value for p in Permission}
+    assert set(membership.role.permission_names) == {p.value for p in SYSTEM_ADMIN_PERMISSIONS}
+    assert "companies.create" not in membership.role.permission_names

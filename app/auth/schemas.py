@@ -21,3 +21,16 @@ class TokenResponse(BaseModel):
     )
     refresh_token: str = Field(description="Use it once with POST /auth/refresh. Keep it secret.")
     token_type: str = Field(default="bearer", description="Always 'bearer'.")
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(description="Not case-sensitive.", examples=["sara@example.com"])
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(description="The `token` from the link in the reset email.")
+    new_password: str = Field(min_length=8, description="At least 8 characters.")
+
+
+class MessageResponse(BaseModel):
+    message: str

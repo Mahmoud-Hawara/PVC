@@ -1,17 +1,20 @@
-"""The login rules: log in, refresh tokens, log out."""
+"""The auth rules: log in, refresh tokens, log out, forgot and reset password,
+and the rate-limit helpers they share (request_attempts)."""
 
 import math
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.orm import Session
 
-from app.auth.models import LoginAttempt, RefreshToken
+from app.auth.models import AttemptAction, PasswordResetToken, RefreshToken, RequestAttempt
 from app.auth.schemas import TokenResponse
 from app.core.config import get_settings
+from app.core.email import Email
 from app.core.security import (
     create_access_token,
+    hash_password,
     hash_refresh_token,
     new_refresh_token,
     verify_password,
@@ -24,18 +27,66 @@ class InvalidCredentials(Exception):
 
 
 class TooManyAttempts(Exception):
-    """Too many wrong logins for this email recently."""
+    """A rate limit was hit. `retry_after_seconds` says when the next try is allowed."""
 
     def __init__(self, retry_after_seconds: int):
         self.retry_after_seconds = retry_after_seconds
 
 
-def _seconds_left(failure_times: list[datetime], limit: int, now: datetime) -> int:
-    """0 if fewer than `limit` failures, else seconds until the oldest one leaves the window."""
-    if len(failure_times) < limit:
+class InvalidResetToken(Exception):
+    """The reset link is wrong, already used, or expired."""
+
+
+# --- Rate limits: shared by login, forgot / reset / change password ---
+
+
+def recent_attempts(
+    db: Session,
+    action: AttemptAction,
+    since: datetime,
+    limit: int,
+    *conditions: ColumnElement[bool],
+) -> list[datetime]:
+    """Times of the newest tries of this action after `since` (at most `limit`), newest first.
+
+    `conditions` say whose tries to count, e.g. RequestAttempt.ip_address == "1.2.3.4".
+    """
+    return list(
+        db.scalars(
+            select(RequestAttempt.created_at)
+            .where(RequestAttempt.action == action, RequestAttempt.created_at > since, *conditions)
+            .order_by(RequestAttempt.created_at.desc())
+            .limit(limit)
+        )
+    )
+
+
+def seconds_until_allowed(
+    attempt_times: list[datetime], limit: int, window_minutes: int, now: datetime
+) -> int:
+    """0 if fewer than `limit` tries, else seconds until the oldest one leaves the window."""
+    if len(attempt_times) < limit:
         return 0
-    unblocked_at = failure_times[-1] + timedelta(minutes=get_settings().login_block_minutes)
-    return max(1, math.ceil((unblocked_at - now).total_seconds()))
+    allowed_at = attempt_times[-1] + timedelta(minutes=window_minutes)
+    return max(1, math.ceil((allowed_at - now).total_seconds()))
+
+
+def record_attempt(
+    db: Session, action: AttemptAction, email: str | None, ip_address: str | None, now: datetime
+) -> None:
+    db.add(RequestAttempt(action=action, email=email, ip_address=ip_address, created_at=now))
+
+
+def log_out_everywhere(db: Session, user_id: uuid.UUID, now: datetime) -> None:
+    """Close every open session of this user. Their access tokens stop working right away."""
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+
+
+# --- Login ---
 
 
 def _seconds_until_unblocked(
@@ -50,32 +101,30 @@ def _seconds_until_unblocked(
     2. This IP, any emails: at most `login_max_failures_per_ip` (50), to stop mass guessing.
     """
     settings = get_settings()
-    window_start = now - timedelta(minutes=settings.login_block_minutes)
+    minutes = settings.login_block_minutes
+    window_start = now - timedelta(minutes=minutes)
 
     since = window_start
     if user is not None and user.last_login_at is not None and user.last_login_at > since:
         since = user.last_login_at
-    email_and_ip_failures = db.scalars(
-        select(LoginAttempt.created_at)
-        .where(
-            LoginAttempt.email == email,
-            LoginAttempt.ip_address == ip_address,
-            LoginAttempt.created_at > since,
-        )
-        .order_by(LoginAttempt.created_at.desc())
-        .limit(settings.login_max_failures)
-    ).all()
-
-    ip_failures = db.scalars(
-        select(LoginAttempt.created_at)
-        .where(LoginAttempt.ip_address == ip_address, LoginAttempt.created_at > window_start)
-        .order_by(LoginAttempt.created_at.desc())
-        .limit(settings.login_max_failures_per_ip)
-    ).all()
-
+    email_and_ip_failures = recent_attempts(
+        db,
+        AttemptAction.LOGIN,
+        since,
+        settings.login_max_failures,
+        RequestAttempt.email == email,
+        RequestAttempt.ip_address == ip_address,
+    )
+    ip_failures = recent_attempts(
+        db,
+        AttemptAction.LOGIN,
+        window_start,
+        settings.login_max_failures_per_ip,
+        RequestAttempt.ip_address == ip_address,
+    )
     return max(
-        _seconds_left(list(email_and_ip_failures), settings.login_max_failures, now),
-        _seconds_left(list(ip_failures), settings.login_max_failures_per_ip, now),
+        seconds_until_allowed(email_and_ip_failures, settings.login_max_failures, minutes, now),
+        seconds_until_allowed(ip_failures, settings.login_max_failures_per_ip, minutes, now),
     )
 
 
@@ -115,7 +164,7 @@ def login(
     password_ok = verify_password(password, user.password_hash if user else None)
     # A deactivated user is treated exactly like a user that doesn't exist.
     if user is None or not password_ok or not user.is_active:
-        db.add(LoginAttempt(email=email, ip_address=ip_address, created_at=now))
+        record_attempt(db, AttemptAction.LOGIN, email, ip_address, now)
         db.commit()
         raise InvalidCredentials
 
@@ -162,3 +211,124 @@ def logout(db: Session, raw_refresh_token: str) -> None:
             .values(revoked_at=datetime.now(UTC))
         )
         db.commit()
+
+
+# --- Forgot / reset password ---
+
+DAY_MINUTES = 24 * 60
+HOUR_MINUTES = 60
+
+
+def forgot_password(db: Session, email: str, ip_address: str | None) -> Email | None:
+    """Make a reset link for this email. Returns the email to send, or None to send nothing.
+
+    The endpoint answers the same whatever happens here, so nobody can learn which emails
+    have accounts. Limits:
+    - this IP: at most `forgot_password_max_per_ip` (20) requests per day -> TooManyAttempts
+    - this email address: at most `forgot_password_max_per_email` (3) emails per hour.
+      Over that we quietly send nothing (a 429 here would reveal that the email exists).
+    """
+    settings = get_settings()
+    now = datetime.now(UTC)
+    email = email.strip().lower()
+
+    ip_requests = recent_attempts(
+        db,
+        AttemptAction.FORGOT_PASSWORD,
+        now - timedelta(minutes=DAY_MINUTES),
+        settings.forgot_password_max_per_ip,
+        RequestAttempt.ip_address == ip_address,
+    )
+    retry_after = seconds_until_allowed(
+        ip_requests, settings.forgot_password_max_per_ip, DAY_MINUTES, now
+    )
+    if retry_after:
+        raise TooManyAttempts(retry_after)
+
+    email_requests = recent_attempts(
+        db,
+        AttemptAction.FORGOT_PASSWORD,
+        now - timedelta(minutes=HOUR_MINUTES),
+        settings.forgot_password_max_per_email,
+        RequestAttempt.email == email,
+    )
+    record_attempt(db, AttemptAction.FORGOT_PASSWORD, email, ip_address, now)
+
+    user = db.scalar(select(User).where(User.email == email))
+    if (
+        len(email_requests) >= settings.forgot_password_max_per_email
+        or user is None
+        or not user.is_active
+    ):
+        db.commit()
+        return None
+
+    raw_token = new_refresh_token()  # same kind of long random string
+    db.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=hash_refresh_token(raw_token),
+            expires_at=now + timedelta(minutes=settings.password_reset_minutes),
+        )
+    )
+    db.commit()
+
+    link = f"{settings.frontend_url}/reset-password?token={raw_token}"
+    return Email(
+        to=user.email,
+        subject="Reset your PVC password",
+        body=(
+            f"Hi {user.first_name},\n\n"
+            f"Someone asked to reset your password. Open this link within "
+            f"{settings.password_reset_minutes} minutes to choose a new one:\n\n{link}\n\n"
+            "If it wasn't you, ignore this email. Your password stays the same."
+        ),
+    )
+
+
+def reset_password(db: Session, raw_token: str, new_password: str, ip_address: str | None) -> None:
+    """Set a new password with a reset link, then log the user out of every device.
+
+    Limit (same rule as change password): at most `reset_password_max_failures` (5) wrong
+    links within `reset_password_block_minutes` (15). Checked before the link. A wrong link
+    doesn't tell us who the user is, so wrong tries are counted per IP address.
+    """
+    settings = get_settings()
+    now = datetime.now(UTC)
+    minutes = settings.reset_password_block_minutes
+
+    failures = recent_attempts(
+        db,
+        AttemptAction.RESET_PASSWORD,
+        now - timedelta(minutes=minutes),
+        settings.reset_password_max_failures,
+        RequestAttempt.ip_address == ip_address,
+    )
+    retry_after = seconds_until_allowed(
+        failures, settings.reset_password_max_failures, minutes, now
+    )
+    if retry_after:
+        raise TooManyAttempts(retry_after)
+
+    token = db.scalar(
+        select(PasswordResetToken).where(
+            PasswordResetToken.token_hash == hash_refresh_token(raw_token)
+        )
+    )
+    user = db.get(User, token.user_id) if token is not None else None
+    if (
+        token is None
+        or token.used_at is not None
+        or token.expires_at <= now
+        or user is None
+        or not user.is_active
+    ):
+        # No email: a reset only has a token, and its limit counts by IP.
+        record_attempt(db, AttemptAction.RESET_PASSWORD, None, ip_address, now)
+        db.commit()
+        raise InvalidResetToken
+
+    user.password_hash = hash_password(new_password)
+    token.used_at = now  # each link works only once
+    log_out_everywhere(db, user.id, now)
+    db.commit()

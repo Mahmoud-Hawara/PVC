@@ -1,17 +1,20 @@
-"""Users endpoints about the logged-in user: GET /users/me and GET /users/me/memberships."""
+"""Users endpoints about the logged-in user: their profile, companies, and password."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
+from app.auth.service import TooManyAttempts
 from app.companies.models import Company
 from app.core.database import get_db
+from app.core.errors import error_response, too_many_requests
 from app.memberships.models import Membership
+from app.users import service
 from app.users.models import User
-from app.users.schemas import MembershipResponse, UserResponse
+from app.users.schemas import ChangePasswordRequest, MembershipResponse, UserResponse
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -43,3 +46,37 @@ def my_memberships(
         .order_by(Membership.created_at)
     )
     return [MembershipResponse.model_validate(m, from_attributes=True) for m in memberships]
+
+
+@router.put(
+    "/me/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Change my password",
+    responses={
+        400: error_response("The current password is wrong", "Current password is incorrect"),
+        429: error_response(
+            "5 wrong current passwords within 15 minutes",
+            "Too many wrong passwords. Try again in 15 minute(s).",
+        ),
+    },
+)
+def change_my_password(
+    body: ChangePasswordRequest,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    request: Request,
+) -> None:
+    """Send the current password and a new one (at least 8 characters).
+
+    Then the user is **logged out of every device, including this one**, and logs in again
+    with the new password.
+    """
+    ip_address = request.client.host if request.client else None
+    try:
+        service.change_password(db, user, body.current_password, body.new_password, ip_address)
+    except TooManyAttempts as blocked:
+        raise too_many_requests("Too many wrong passwords", blocked.retry_after_seconds) from None
+    except service.WrongCurrentPassword:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect"
+        ) from None

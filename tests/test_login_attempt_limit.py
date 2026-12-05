@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app.auth.models import LoginAttempt
+from app.auth.models import RequestAttempt
 from app.users.create_admin import create_user
 
 PASSWORD = "secret-password"
@@ -44,7 +44,7 @@ def test_four_wrong_tries_are_still_allowed(client, user):
 
 def test_failures_older_than_15_minutes_do_not_count(client, db, user):
     old = datetime.now(UTC) - timedelta(minutes=16)
-    db.add_all([LoginAttempt(email=EMAIL, ip_address=TEST_IP, created_at=old) for _ in range(5)])
+    db.add_all([RequestAttempt(email=EMAIL, ip_address=TEST_IP, created_at=old) for _ in range(5)])
     db.flush()
 
     assert login(client).status_code == 200
@@ -54,7 +54,7 @@ def test_remaining_time_counts_from_the_oldest_recent_failure(client, db, user):
     ten_minutes_ago = datetime.now(UTC) - timedelta(minutes=10)
     db.add_all(
         [
-            LoginAttempt(email=EMAIL, ip_address=TEST_IP, created_at=ten_minutes_ago)
+            RequestAttempt(email=EMAIL, ip_address=TEST_IP, created_at=ten_minutes_ago)
             for _ in range(5)
         ]
     )
@@ -73,7 +73,7 @@ def test_a_successful_login_resets_the_count_but_keeps_the_history(client, db, u
 
     assert login(client).status_code == 200
     kept = db.scalar(
-        select(func.count()).select_from(LoginAttempt).where(LoginAttempt.email == EMAIL)
+        select(func.count()).select_from(RequestAttempt).where(RequestAttempt.email == EMAIL)
     )
     assert kept == 8
 
@@ -95,7 +95,7 @@ def test_failures_from_another_ip_do_not_block_this_one(client, db, user):
     # Someone elsewhere typed wrong passwords for this email: the real user isn't locked out.
     now = datetime.now(UTC)
     db.add_all(
-        [LoginAttempt(email=EMAIL, ip_address="203.0.113.9", created_at=now) for _ in range(5)]
+        [RequestAttempt(email=EMAIL, ip_address="203.0.113.9", created_at=now) for _ in range(5)]
     )
     db.flush()
 
@@ -106,7 +106,7 @@ def test_too_many_failures_from_one_ip_block_every_email(client, db, user):
     now = datetime.now(UTC)
     db.add_all(
         [
-            LoginAttempt(email=f"guess{i}@example.com", ip_address=TEST_IP, created_at=now)
+            RequestAttempt(email=f"guess{i}@example.com", ip_address=TEST_IP, created_at=now)
             for i in range(50)
         ]
     )

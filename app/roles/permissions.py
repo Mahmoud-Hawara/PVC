@@ -5,7 +5,7 @@ Use another action only when CRUD doesn't fit (e.g. "members.assign_role").
 
 Use the constants, never typed strings, so the editor autocompletes them and a typo fails
 before the app runs:
-    Depends(PlatformGuard(Permission.COMPANIES_READ))
+    Depends(Guard(Permission.COMPANIES_READ, levels=[RoleLevel.PLATFORM]))
 
 Admins can't create permissions; they only combine these into roles.
 Rule: never rename a permission. Add the new one, give it to the roles, then remove the old one.

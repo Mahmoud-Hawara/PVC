@@ -1,39 +1,61 @@
-"""The guards. No real endpoint uses the platform and company guards yet,
+"""The Guard. No real endpoint uses platform, company or mixed levels yet,
 so this file adds small test-only endpoints to call them."""
 
 from typing import Annotated
 
 import pytest
 from fastapi import APIRouter, Depends
+from sqlalchemy import select
 
-from app.auth.dependencies import Caller, CompanyGuard, PlatformGuard, SystemGuard
+from app.auth.dependencies import Caller, Guard
 from app.main import app
+from app.roles.models import RoleLevel
 from app.roles.permissions import Permission
+from app.users.models import User
 from tests.helpers import add_membership, auth_header, make_company, make_role, make_user
 
 guards_router = APIRouter(prefix="/test-guards")
 
 
+SYSTEM, PLATFORM, COMPANY = RoleLevel.SYSTEM, RoleLevel.PLATFORM, RoleLevel.COMPANY
+
+
 @guards_router.get("/system")
-def system_only(caller: Annotated[Caller, Depends(SystemGuard(Permission.ROLES_CREATE))]):
+def system_only(caller: Annotated[Caller, Depends(Guard(Permission.ROLES_CREATE, [SYSTEM]))]):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/platform-view")
 def platform_view(
-    caller: Annotated[Caller, Depends(PlatformGuard(Permission.COMPANIES_READ))],
+    caller: Annotated[Caller, Depends(Guard(Permission.COMPANIES_READ, [PLATFORM]))],
 ):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/platform-create")
-def platform_create(caller: Annotated[Caller, Depends(PlatformGuard(Permission.COMPANIES_CREATE))]):
+def platform_create(
+    caller: Annotated[Caller, Depends(Guard(Permission.COMPANIES_CREATE, [PLATFORM]))],
+):
     return {"role": caller.membership.role.name}
 
 
 @guards_router.get("/company-view")
-def company_view(caller: Annotated[Caller, Depends(CompanyGuard(Permission.COMPANIES_READ))]):
+def company_view(caller: Annotated[Caller, Depends(Guard(Permission.COMPANIES_READ, [COMPANY]))]):
     return {"company": caller.membership.company.name}
+
+
+@guards_router.get("/platform-or-company")
+def platform_or_company(
+    caller: Annotated[Caller, Depends(Guard(Permission.COMPANIES_READ, [PLATFORM, COMPANY]))],
+):
+    return {"role": caller.membership.role.name}
+
+
+@guards_router.get("/system-or-platform")
+def system_or_platform(
+    caller: Annotated[Caller, Depends(Guard(Permission.COMPANIES_READ, [SYSTEM, PLATFORM]))],
+):
+    return {"role": caller.membership.role.name}
 
 
 app.include_router(guards_router)
@@ -146,4 +168,45 @@ def test_invalid_company_header_gets_400(client, people):
 
 def test_unknown_permission_is_caught_when_the_code_loads():
     with pytest.raises(ValueError, match="Unknown permission"):
-        CompanyGuard("parking.typo")
+        Guard("parking.typo", [COMPANY])
+
+
+def test_a_guard_without_levels_is_caught_when_the_code_loads():
+    with pytest.raises(ValueError, match="at least one level"):
+        Guard(Permission.COMPANIES_READ, [])
+
+
+# --- mixed levels ---
+def test_platform_and_company_both_pass_a_platform_or_company_sign(client, people):
+    assert get(client, "platform-or-company", "omar@example.com").status_code == 200
+    response = get(client, "platform-or-company", "sara@example.com", people["a"])
+    assert response.status_code == 200
+    assert response.json() == {"role": "Viewer"}
+
+
+def test_system_admin_is_stopped_when_system_is_not_on_the_sign(client, people):
+    assert get(client, "platform-or-company", "mahmoud@example.com").status_code == 403
+
+
+def test_company_person_without_header_fails_a_mixed_sign(client, people):
+    # No header means "my membership with no company", and Sara has none.
+    assert get(client, "platform-or-company", "sara@example.com").status_code == 403
+
+
+def test_company_person_without_permission_in_that_company_fails_a_mixed_sign(client, people):
+    assert get(client, "platform-or-company", "sara@example.com", people["b"]).status_code == 403
+
+
+def test_system_and_platform_both_pass_a_system_or_platform_sign(client, people):
+    assert get(client, "system-or-platform", "mahmoud@example.com").status_code == 200
+    assert get(client, "system-or-platform", "omar@example.com").status_code == 200
+    assert get(client, "system-or-platform", "sara@example.com", people["a"]).status_code == 403
+
+
+def test_sending_a_company_header_to_a_system_endpoint_is_stopped(client, db, people):
+    # Mahmoud also works in Company A. The header picks that company membership,
+    # not his system one, so a system-only sign stops him.
+    mahmoud = db.scalar(select(User).where(User.email == "mahmoud@example.com"))
+    add_membership(db, mahmoud, make_role(db, "Helper", "company"), people["a"])
+    assert get(client, "system", "mahmoud@example.com").status_code == 200
+    assert get(client, "system", "mahmoud@example.com", people["a"]).status_code == 403

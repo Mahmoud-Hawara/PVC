@@ -32,6 +32,7 @@ if not database_name.endswith("_test"):
 # The app reads DATABASE_URL, so point it at the test database before the app is imported.
 os.environ["DATABASE_URL"] = test_database_url
 os.environ["ENVIRONMENT"] = "test"
+os.environ["EMAIL_BACKEND"] = "memory"  # emails go to app.core.email.outbox
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-only-for-tests-0123456789")
 
 import pytest  # noqa: E402

@@ -31,3 +31,8 @@ class MembershipResponse(BaseModel):
     id: uuid.UUID
     company: MembershipCompany | None = Field(description="null for system and platform roles.")
     role: MembershipRole
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(examples=["your-current-password"])
+    new_password: str = Field(min_length=8, description="At least 8 characters.")

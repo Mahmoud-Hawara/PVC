@@ -202,6 +202,20 @@ def test_sixth_try_is_blocked_after_5_wrong_links(client, sara):
     assert "Try again in 15 minute(s)" in response.json()["detail"]
 
 
+def test_wrong_links_are_saved_without_an_email(client, db, sara):
+    forgot(client)
+    token = token_from_last_email()
+    reset(client, token)
+    reset(client, token)  # used link: we know it's Sara's, but still save no email
+    reset(client, "made-up-token")
+
+    rows = db.scalars(
+        select(RequestAttempt).where(RequestAttempt.action == AttemptAction.RESET_PASSWORD)
+    ).all()
+    assert len(rows) == 2
+    assert all(row.email is None and row.ip_address == TEST_IP for row in rows)
+
+
 def test_successful_resets_do_not_count_toward_the_limit(client, db, sara):
     for _ in range(6):
         forgot(client)

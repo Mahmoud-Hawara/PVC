@@ -60,7 +60,8 @@ class RequestAttempt(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     action: Mapped[str] = mapped_column(String(30), server_default=AttemptAction.LOGIN.value)
-    email: Mapped[str] = mapped_column(String(255))  # as typed, lowercased (may not exist)
+    # As typed, lowercased (may not exist). NULL for reset_password: a reset only has a token.
+    email: Mapped[str | None] = mapped_column(String(255))
     ip_address: Mapped[str | None] = mapped_column(String(45))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 

@@ -72,7 +72,7 @@ def seconds_until_allowed(
 
 
 def record_attempt(
-    db: Session, action: AttemptAction, email: str, ip_address: str | None, now: datetime
+    db: Session, action: AttemptAction, email: str | None, ip_address: str | None, now: datetime
 ) -> None:
     db.add(RequestAttempt(action=action, email=email, ip_address=ip_address, created_at=now))
 
@@ -323,10 +323,8 @@ def reset_password(db: Session, raw_token: str, new_password: str, ip_address: s
         or user is None
         or not user.is_active
     ):
-        # The email is empty when the link matches nobody.
-        record_attempt(
-            db, AttemptAction.RESET_PASSWORD, user.email if user else "", ip_address, now
-        )
+        # No email: a reset only has a token, and its limit counts by IP.
+        record_attempt(db, AttemptAction.RESET_PASSWORD, None, ip_address, now)
         db.commit()
         raise InvalidResetToken
 
